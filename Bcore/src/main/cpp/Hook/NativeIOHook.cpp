@@ -962,20 +962,7 @@ static void patchRelaTable(uintptr_t base,
     }
 }
 
-static std::atomic<bool> g_anogs_offsets_patched{false};
-
-static void patchAnogsInsn(uintptr_t addr, const uint32_t *insns, size_t count, uintptr_t pageSize) {
-    uintptr_t pageStart = addr & ~(pageSize - 1);
-    size_t bytes = count * sizeof(uint32_t);
-    uintptr_t pageEnd = (addr + bytes + pageSize - 1) & ~(pageSize - 1);
-    size_t mapLen = pageEnd - pageStart;
-    if (mprotect((void *) pageStart, mapLen, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
-        return;
-    }
-    memcpy((void *) addr, insns, bytes);
-    __builtin___clear_cache((char *) addr, (char *) (addr + bytes));
-    mprotect((void *) pageStart, mapLen, PROT_READ | PROT_EXEC);
-}
+static std::atomic<bool> g_anogs_bss_patched{false};
 
 static int dlIterateCallback(struct dl_phdr_info *info, size_t size, void *data) {
     (void) size;
@@ -998,13 +985,9 @@ static int dlIterateCallback(struct dl_phdr_info *info, size_t size, void *data)
             g_anogs_start.store(minAddr, std::memory_order_relaxed);
             g_anogs_end.store(maxAddr, std::memory_order_relaxed);
         }
-        if (!g_anogs_offsets_patched.exchange(true, std::memory_order_acq_rel)) {
-            uintptr_t pageSize = (uintptr_t) sysconf(_SC_PAGESIZE);
-            if (pageSize == 0) pageSize = 4096;
+        if (!g_anogs_bss_patched.exchange(true, std::memory_order_acq_rel)) {
             uintptr_t base = (uintptr_t) info->dlpi_addr;
-            static const uint32_t kRetZeroInsns[2] = {0x52800000U, 0xD65F03C0U}; // mov w0, #0; ret
-            patchAnogsInsn(base + 0x218EE8, kRetZeroInsns, 2, pageSize);
-            patchAnogsInsn(base + 0x2191B0, kRetZeroInsns, 2, pageSize);
+            *(volatile unsigned char *) (base + 0x56E454) = 1;
         }
     }
     if (shouldSkipLibrary(info->dlpi_name)) return 0;
