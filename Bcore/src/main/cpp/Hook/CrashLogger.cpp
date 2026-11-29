@@ -361,18 +361,39 @@ static void dump_crash_info(int sig, siginfo_t *info, void *ucontext) {
 
 static bool special_signal_handler(int sig, siginfo_t *info, void *ucontext) {
 #if defined(__aarch64__)
-    if (sig == SIGBUS && ucontext != nullptr && getpid() != gettid()) {
+    if (ucontext != nullptr && getpid() != gettid()) {
         auto *uc = (ucontext_t *) ucontext;
         uintptr_t pc = (uintptr_t) uc->uc_mcontext.pc;
         uintptr_t sp = (uintptr_t) uc->uc_mcontext.sp;
         uintptr_t x29 = (uintptr_t) uc->uc_mcontext.regs[29];
         uintptr_t x30 = (uintptr_t) uc->uc_mcontext.regs[30];
-        if (pc >= 0x1000 && pc < 0x2000 && sp == pc && x29 == pc && x30 == pc) {
+        if (sig == SIGBUS && pc >= 0x1000 && pc < 0x2000 && sp == pc && x29 == pc && x30 == pc) {
 #ifdef __NR_exit
             syscall(__NR_exit, 0);
 #else
             _exit(0);
 #endif
+        }
+        if (sig == SIGABRT) {
+            Dl_info dl{};
+            uintptr_t fp = x29;
+            for (int depth = 0; depth < 8 && fp > 0x10000 && (fp & 7) == 0; ++depth) {
+                uintptr_t ret = *(const uintptr_t *) (fp + sizeof(uintptr_t));
+                if (ret > 0x10000 && dladdr((void *) ret, &dl) && dl.dli_fname &&
+                    strstr(dl.dli_fname, "libanogs.so") != nullptr) {
+                    uintptr_t off = ret - (uintptr_t) dl.dli_fbase;
+                    if (off >= 0x47e5a0 && off <= 0x480700) {
+#ifdef __NR_exit
+                        syscall(__NR_exit, 0);
+#else
+                        _exit(0);
+#endif
+                    }
+                }
+                uintptr_t next_fp = *(const uintptr_t *) fp;
+                if (next_fp <= fp) break;
+                fp = next_fp;
+            }
         }
     }
 #endif
