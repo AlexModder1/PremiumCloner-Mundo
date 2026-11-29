@@ -846,6 +846,11 @@ static const HookEntry g_hook_entries[] = {
 static bool shouldSkipLibrary(const char *name) {
     if (!name || name[0] == '\0') return true;
     if (strstr(name, "libRIYAZcore.so")) return true;
+    if (strstr(name, "libanogs.so")) return true;
+    if (strstr(name, "libtersafe.so")) return true;
+    if (strstr(name, "libanort.so")) return true;
+    if (strstr(name, "libTBlueData.so")) return true;
+    if (strstr(name, "libhdmpve")) return true;
     if (strstr(name, "[vdso]")) return true;
     if (strstr(name, "com.google.android.webview")) return true;
     if (strstr(name, "libwebviewchromium.so")) return true;
