@@ -382,11 +382,16 @@ static void crash_signal_handler(int sig, siginfo_t *info, void *ucontext) {
     else if (sig == SIGABRT) old_sa = &sOldSigAbrt;
     else if (sig == SIGILL) old_sa = &sOldSigIll;
 
+    auto is_valid_fn = [](void *fn) -> bool {
+        uintptr_t p = (uintptr_t) fn;
+        return p >= 0x10000 && (p & 3) == 0;
+    };
+
     if (old_sa && (old_sa->sa_flags & SA_SIGINFO) && old_sa->sa_sigaction &&
-        old_sa->sa_sigaction != crash_signal_handler) {
+        old_sa->sa_sigaction != crash_signal_handler && is_valid_fn((void *) old_sa->sa_sigaction)) {
         old_sa->sa_sigaction(sig, info, ucontext);
     } else if (old_sa && old_sa->sa_handler != SIG_DFL && old_sa->sa_handler != SIG_IGN &&
-               old_sa->sa_handler != nullptr) {
+               old_sa->sa_handler != nullptr && is_valid_fn((void *) old_sa->sa_handler)) {
         old_sa->sa_handler(sig);
     } else {
         signal(sig, SIG_DFL);
@@ -565,9 +570,7 @@ static int dl_iterate_cb(struct dl_phdr_info *info, size_t, void *) {
     if (!info || !info->dlpi_name || should_skip_lib(info->dlpi_name)) {
         return 0;
     }
-    if (is_anti_cheat_or_engine_lib(info->dlpi_name)) {
-        return 0;
-    }
+    bool ac_lib = is_anti_cheat_or_engine_lib(info->dlpi_name);
     bool app_lib = is_app_lib(info->dlpi_name);
     if (!app_lib) return 0;
 
@@ -639,9 +642,9 @@ static int dl_iterate_cb(struct dl_phdr_info *info, size_t, void *) {
             if (!sym_name) continue;
 
             uintptr_t *slot = (uintptr_t *) (base + tbl[i].r_offset);
-            if (strcmp(sym_name, "dlopen") == 0) {
+            if (!ac_lib && strcmp(sym_name, "dlopen") == 0) {
                 patch_got_slot(slot, (void *) hook_dlopen, relro_start, relro_end, page_size);
-            } else if (strcmp(sym_name, "android_dlopen_ext") == 0) {
+            } else if (!ac_lib && strcmp(sym_name, "android_dlopen_ext") == 0) {
                 patch_got_slot(slot, (void *) hook_android_dlopen_ext, relro_start, relro_end, page_size);
             } else if (strcmp(sym_name, "sigaction") == 0 || strcmp(sym_name, "sigaction64") == 0) {
                 patch_got_slot(slot, (void *) hook_sigaction, relro_start, relro_end, page_size);
@@ -704,4 +707,11 @@ void CrashLogger::init() {
 
         ALOGD("CrashLogger initialized (NativeCrash + bcore_crash.txt)");
     });
+}
+
+void CrashLogger::refresh() {
+#if defined(__aarch64__) || defined(__arm__)
+    std::lock_guard<std::mutex> lock(sPatchMutex);
+    dl_iterate_phdr(dl_iterate_cb, nullptr);
+#endif
 }

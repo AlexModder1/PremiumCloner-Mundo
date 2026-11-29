@@ -1,4 +1,5 @@
 #include "NativeIOHook.h"
+#include "CrashLogger.h"
 #include "../IO.h"
 #include "../Log.h"
 #include "../SandHook/xdl.h"
@@ -1125,8 +1126,11 @@ void NativeIOHook::init() {
 
 void NativeIOHook::refresh() {
 #ifdef __aarch64__
-    std::lock_guard<std::mutex> lock(g_hook_mutex);
-    if (!g_native_io_initialized) return;
-    dl_iterate_phdr(dlIterateCallback, nullptr);
+    {
+        std::lock_guard<std::mutex> lock(g_hook_mutex);
+        if (!g_native_io_initialized) return;
+        dl_iterate_phdr(dlIterateCallback, nullptr);
+    }
+    CrashLogger::refresh();
 #endif
 }
