@@ -1002,8 +1002,9 @@ static int dlIterateCallback(struct dl_phdr_info *info, size_t size, void *data)
             uintptr_t pageSize = (uintptr_t) sysconf(_SC_PAGESIZE);
             if (pageSize == 0) pageSize = 4096;
             uintptr_t base = (uintptr_t) info->dlpi_addr;
-            static const uint32_t kRetInsn[1] = {0xD65F03C0U}; // ret
-            patchAnogsInsn(base + 0x218EE8, kRetInsn, 1, pageSize);
+            static const uint32_t kRetZeroInsns[2] = {0x52800000U, 0xD65F03C0U}; // mov w0, #0; ret
+            patchAnogsInsn(base + 0x218EE8, kRetZeroInsns, 2, pageSize);
+            patchAnogsInsn(base + 0x2191B0, kRetZeroInsns, 2, pageSize);
         }
     }
     if (shouldSkipLibrary(info->dlpi_name)) return 0;
