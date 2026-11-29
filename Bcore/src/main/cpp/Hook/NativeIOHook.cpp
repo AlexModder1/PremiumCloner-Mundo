@@ -270,6 +270,44 @@ static int (*orig___system_property_get)(const char *, char *) = nullptr;
 static void *(*orig_dlopen)(const char *, int) = nullptr;
 static void *(*orig_android_dlopen_ext)(const char *, int, const void *) = nullptr;
 static long (*orig_syscall)(long, long, long, long, long, long, long) = nullptr;
+static void (*orig_free)(void *) = nullptr;
+
+#ifdef __aarch64__
+extern "C" {
+    uintptr_t g_anogs_kill_sleep_ret __attribute__((visibility("hidden"))) = 0;
+    uintptr_t g_anogs_kill_epilogue __attribute__((visibility("hidden"))) = 0;
+    void *g_orig_sleep_ptr __attribute__((visibility("hidden"))) = nullptr;
+}
+static std::atomic<uintptr_t> g_anogs_bad_free_ret{0};
+
+__attribute__((naked)) static unsigned int new_anogs_sleep(unsigned int seconds) {
+    (void) seconds;
+    __asm__ __volatile__(
+        "adrp x9, g_anogs_kill_sleep_ret\n"
+        "ldr x9, [x9, :lo12:g_anogs_kill_sleep_ret]\n"
+        "cbz x9, 1f\n"
+        "cmp x30, x9\n"
+        "b.ne 1f\n"
+        "adrp x10, g_anogs_kill_epilogue\n"
+        "ldr x10, [x10, :lo12:g_anogs_kill_epilogue]\n"
+        "br x10\n"
+        "1:\n"
+        "adrp x11, g_orig_sleep_ptr\n"
+        "ldr x11, [x11, :lo12:g_orig_sleep_ptr]\n"
+        "br x11\n"
+    );
+}
+
+static void new_anogs_free(void *ptr) {
+    uintptr_t badRet = g_anogs_bad_free_ret.load(std::memory_order_relaxed);
+    if (badRet && (uintptr_t) __builtin_return_address(0) == badRet) {
+        return;
+    }
+    if (orig_free) {
+        orig_free(ptr);
+    }
+}
+#endif
 
 static int maybeOpenFilteredProc(const char *pathname, int flags) {
     ProcFilterKind kind = getProcFilterKind(pathname);
@@ -938,6 +976,7 @@ static void patchRelaTable(uintptr_t base,
                            uintptr_t relroStart,
                            uintptr_t relroEnd,
                            uintptr_t pageSize,
+                           bool isAnogs,
                            int &patchedCount) {
     if (!relaTable || tableBytes == 0 || !symtab || !strtab) return;
     size_t count = tableBytes / sizeof(ElfW(Rela));
@@ -950,6 +989,13 @@ static void patchRelaTable(uintptr_t base,
         uint32_t symIdx = ELF64_R_SYM(rela.r_info);
         const char *symName = strtab + symtab[symIdx].st_name;
         void *replacement = findReplacement(symName);
+        if (!replacement && isAnogs) {
+            if (strcmp(symName, "sleep") == 0 && g_orig_sleep_ptr) {
+                replacement = (void *) new_anogs_sleep;
+            } else if (strcmp(symName, "free") == 0 && orig_free) {
+                replacement = (void *) new_anogs_free;
+            }
+        }
         if (!replacement) continue;
 
         void **gotSlot = (void **) (base + rela.r_offset);
@@ -964,7 +1010,8 @@ static int dlIterateCallback(struct dl_phdr_info *info, size_t size, void *data)
 #ifdef __aarch64__
     if (!info || info->dlpi_addr == 0) return 0;
     if (shouldSkipLibrary(info->dlpi_name)) return 0;
-    if (strstr(info->dlpi_name, "libanogs.so")) {
+    bool isAnogs = (strstr(info->dlpi_name, "libanogs.so") != nullptr);
+    if (isAnogs) {
         uintptr_t minAddr = UINTPTR_MAX;
         uintptr_t maxAddr = 0;
         for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
@@ -979,24 +1026,9 @@ static int dlIterateCallback(struct dl_phdr_info *info, size_t size, void *data)
         if (minAddr < maxAddr) {
             g_anogs_start.store(minAddr, std::memory_order_relaxed);
             g_anogs_end.store(maxAddr, std::memory_order_relaxed);
-        }
-        static bool s_patched_anogs_cbz = false;
-        if (!s_patched_anogs_cbz) {
-            uintptr_t patchAddr = (uintptr_t) info->dlpi_addr + 0x47e6d4;
-            if (patchAddr >= minAddr && patchAddr + 4 <= maxAddr) {
-                volatile uint32_t *insn = (volatile uint32_t *) patchAddr;
-                if (*insn == 0x34000080U) {
-                    uintptr_t pgSz = (uintptr_t) sysconf(_SC_PAGESIZE);
-                    if (pgSz == 0) pgSz = 4096;
-                    uintptr_t pgStart = patchAddr & ~(pgSz - 1);
-                    if (mprotect((void *) pgStart, pgSz, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
-                        *insn = 0xD503201FU; // nop (skip 0x47e6e4 kill-switch while letting 0x47fee0 run)
-                        __builtin___clear_cache((char *) patchAddr, (char *) (patchAddr + 4));
-                        mprotect((void *) pgStart, pgSz, PROT_READ | PROT_EXEC);
-                        s_patched_anogs_cbz = true;
-                    }
-                }
-            }
+            g_anogs_kill_sleep_ret = (uintptr_t) info->dlpi_addr + 0x47e6f4;
+            g_anogs_kill_epilogue = (uintptr_t) info->dlpi_addr + 0x47e6d8;
+            g_anogs_bad_free_ret.store((uintptr_t) info->dlpi_addr + 0x4805f0, std::memory_order_relaxed);
         }
     }
     if (g_patched_bases.count((uintptr_t) info->dlpi_addr)) return 0;
@@ -1064,10 +1096,10 @@ static int dlIterateCallback(struct dl_phdr_info *info, size_t size, void *data)
 
     int patchedCount = 0;
     if (jmprel && jmprelSz > 0 && pltrelType == DT_RELA) {
-        patchRelaTable(base, jmprel, jmprelSz, symtab, strtab, relroStart, relroEnd, pageSize, patchedCount);
+        patchRelaTable(base, jmprel, jmprelSz, symtab, strtab, relroStart, relroEnd, pageSize, isAnogs, patchedCount);
     }
     if (rela && relaSz > 0) {
-        patchRelaTable(base, rela, relaSz, symtab, strtab, relroStart, relroEnd, pageSize, patchedCount);
+        patchRelaTable(base, rela, relaSz, symtab, strtab, relroStart, relroEnd, pageSize, isAnogs, patchedCount);
     }
     if (patchedCount > 0) {
         ALOGD("NativeIOHook: GOT-patched %d slots in %s", patchedCount, info->dlpi_name);
@@ -1123,6 +1155,8 @@ void NativeIOHook::init() {
         resolveSym(libc, "getcwd", orig_getcwd);
         resolveSym(libc, "__system_property_get", orig___system_property_get);
         resolveSym(libc, "syscall", orig_syscall);
+        resolveSym(libc, "free", orig_free);
+        g_orig_sleep_ptr = xdl_sym(libc, "sleep", nullptr);
         xdl_close(libc);
 
         void *libdl = xdl_open("libdl.so", XDL_DEFAULT);
