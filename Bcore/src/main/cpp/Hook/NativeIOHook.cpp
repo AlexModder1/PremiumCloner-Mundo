@@ -280,8 +280,7 @@ extern "C" {
 }
 static std::atomic<uintptr_t> g_anogs_bad_free_ret{0};
 
-__attribute__((naked)) static unsigned int new_anogs_sleep(unsigned int seconds) {
-    (void) seconds;
+__attribute__((naked)) static unsigned int new_anogs_sleep(unsigned int) {
     __asm__ __volatile__(
         "adrp x9, g_anogs_kill_sleep_ret\n"
         "ldr x9, [x9, :lo12:g_anogs_kill_sleep_ret]\n"
