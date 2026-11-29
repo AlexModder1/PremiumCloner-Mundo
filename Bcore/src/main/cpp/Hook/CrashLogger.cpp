@@ -701,12 +701,6 @@ void CrashLogger::init() {
 #if defined(__aarch64__) || defined(__arm__)
         rescan_loaded_libs();
 #endif
-        std::thread([]() {
-            for (;;) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1000));
-                ensure_crash_logger_installed();
-            }
-        }).detach();
 
         ALOGD("CrashLogger initialized (NativeCrash + bcore_crash.txt)");
     });
