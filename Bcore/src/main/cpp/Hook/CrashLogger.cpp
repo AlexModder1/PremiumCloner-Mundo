@@ -570,7 +570,9 @@ static int dl_iterate_cb(struct dl_phdr_info *info, size_t, void *) {
     if (!info || !info->dlpi_name || should_skip_lib(info->dlpi_name)) {
         return 0;
     }
-    bool ac_lib = is_anti_cheat_or_engine_lib(info->dlpi_name);
+    if (is_anti_cheat_or_engine_lib(info->dlpi_name)) {
+        return 0;
+    }
     bool app_lib = is_app_lib(info->dlpi_name);
     if (!app_lib) return 0;
 
@@ -642,9 +644,9 @@ static int dl_iterate_cb(struct dl_phdr_info *info, size_t, void *) {
             if (!sym_name) continue;
 
             uintptr_t *slot = (uintptr_t *) (base + tbl[i].r_offset);
-            if (!ac_lib && strcmp(sym_name, "dlopen") == 0) {
+            if (strcmp(sym_name, "dlopen") == 0) {
                 patch_got_slot(slot, (void *) hook_dlopen, relro_start, relro_end, page_size);
-            } else if (!ac_lib && strcmp(sym_name, "android_dlopen_ext") == 0) {
+            } else if (strcmp(sym_name, "android_dlopen_ext") == 0) {
                 patch_got_slot(slot, (void *) hook_android_dlopen_ext, relro_start, relro_end, page_size);
             } else if (strcmp(sym_name, "sigaction") == 0 || strcmp(sym_name, "sigaction64") == 0) {
                 patch_got_slot(slot, (void *) hook_sigaction, relro_start, relro_end, page_size);
