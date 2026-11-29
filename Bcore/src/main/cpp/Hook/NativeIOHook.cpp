@@ -980,6 +980,24 @@ static int dlIterateCallback(struct dl_phdr_info *info, size_t size, void *data)
             g_anogs_start.store(minAddr, std::memory_order_relaxed);
             g_anogs_end.store(maxAddr, std::memory_order_relaxed);
         }
+        static bool s_patched_anogs_cbz = false;
+        if (!s_patched_anogs_cbz) {
+            uintptr_t patchAddr = (uintptr_t) info->dlpi_addr + 0x47e6d4;
+            if (patchAddr >= minAddr && patchAddr + 4 <= maxAddr) {
+                volatile uint32_t *insn = (volatile uint32_t *) patchAddr;
+                if (*insn == 0x34000080U) {
+                    uintptr_t pgSz = (uintptr_t) sysconf(_SC_PAGESIZE);
+                    if (pgSz == 0) pgSz = 4096;
+                    uintptr_t pgStart = patchAddr & ~(pgSz - 1);
+                    if (mprotect((void *) pgStart, pgSz, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
+                        *insn = 0xD503201FU; // nop (skip 0x47e6e4 kill-switch while letting 0x47fee0 run)
+                        __builtin___clear_cache((char *) patchAddr, (char *) (patchAddr + 4));
+                        mprotect((void *) pgStart, pgSz, PROT_READ | PROT_EXEC);
+                        s_patched_anogs_cbz = true;
+                    }
+                }
+            }
+        }
     }
     if (g_patched_bases.count((uintptr_t) info->dlpi_addr)) return 0;
 
