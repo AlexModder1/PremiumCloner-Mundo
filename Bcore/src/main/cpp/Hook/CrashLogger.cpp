@@ -360,6 +360,22 @@ static void dump_crash_info(int sig, siginfo_t *info, void *ucontext) {
 }
 
 static bool special_signal_handler(int sig, siginfo_t *info, void *ucontext) {
+#if defined(__aarch64__)
+    if (sig == SIGBUS && ucontext != nullptr && getpid() != gettid()) {
+        auto *uc = (ucontext_t *) ucontext;
+        uintptr_t pc = (uintptr_t) uc->uc_mcontext.pc;
+        uintptr_t sp = (uintptr_t) uc->uc_mcontext.sp;
+        uintptr_t x29 = (uintptr_t) uc->uc_mcontext.regs[29];
+        uintptr_t x30 = (uintptr_t) uc->uc_mcontext.regs[30];
+        if (pc >= 0x1000 && pc < 0x2000 && sp == pc && x29 == pc && x30 == pc) {
+#ifdef __NR_exit
+            syscall(__NR_exit, 0);
+#else
+            _exit(0);
+#endif
+        }
+    }
+#endif
     if (!sInCrashHandler) {
         sInCrashHandler = 1;
         dump_crash_info(sig, info, ucontext);

@@ -848,7 +848,6 @@ static bool shouldSkipLibrary(const char *name) {
     if (strstr(name, "libRIYAZcore.so")) return true;
     if (strstr(name, "libanogs.so")) return true;
     if (strstr(name, "libtersafe.so")) return true;
-    if (strstr(name, "libanort.so")) return true;
     if (strstr(name, "libTBlueData.so")) return true;
     if (strstr(name, "libhdmpve")) return true;
     if (strstr(name, "[vdso]")) return true;
