@@ -664,7 +664,6 @@ static int dl_iterate_cb(struct dl_phdr_info *info, size_t, void *) {
 static void rescan_loaded_libs() {
     std::lock_guard<std::mutex> lock(sPatchMutex);
     dl_iterate_phdr(dl_iterate_cb, nullptr);
-    ensure_crash_logger_installed();
 }
 
 static void *hook_dlopen(const char *filename, int flags) {
