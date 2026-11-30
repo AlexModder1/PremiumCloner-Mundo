@@ -962,8 +962,6 @@ static void patchRelaTable(uintptr_t base,
     }
 }
 
-static std::atomic<bool> g_anogs_bss_patched{false};
-
 static int dlIterateCallback(struct dl_phdr_info *info, size_t size, void *data) {
     (void) size;
     (void) data;
@@ -985,10 +983,8 @@ static int dlIterateCallback(struct dl_phdr_info *info, size_t size, void *data)
             g_anogs_start.store(minAddr, std::memory_order_relaxed);
             g_anogs_end.store(maxAddr, std::memory_order_relaxed);
         }
-        if (!g_anogs_bss_patched.exchange(true, std::memory_order_acq_rel)) {
-            uintptr_t base = (uintptr_t) info->dlpi_addr;
-            *(volatile unsigned char *) (base + 0x56E454) = 1;
-        }
+        uintptr_t base = (uintptr_t) info->dlpi_addr;
+        *(volatile unsigned char *) (base + 0x56E454) = 1;
     }
     if (shouldSkipLibrary(info->dlpi_name)) return 0;
     if (g_patched_bases.count((uintptr_t) info->dlpi_addr)) return 0;
